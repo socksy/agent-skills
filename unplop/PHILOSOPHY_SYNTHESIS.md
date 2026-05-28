@@ -1,0 +1,437 @@
+# Clojure Philosophy: A Synthesis for Systems Thinkers
+
+A reference document synthesizing Rich Hickey and the broader Clojure community's design philosophy,
+distilled for application to any programming language or system design problem.
+
+*Generated from transcripts of ~40 talks covering 2008–2023.*
+
+---
+
+## Section 1: Overall Synthesis — The Unified Philosophy
+
+Every talk in this collection circles the same problem from a different angle: programmers keep making things harder than they need to be. Not because they're careless, but because the default tools, frameworks, and mental models of mainstream software development are optimized for the wrong things.
+
+The common thread is a distinction between what's *inherent* in a problem and what's *introduced* by our solutions. Rich Hickey calls this essential vs. incidental complexity. Alan Kay calls it invention vs. innovation. Stuart Halloway calls it symptoms vs. root causes. The names differ; the diagnosis is the same. Most of the difficulty in building and maintaining software is self-inflicted.
+
+**The core error is entangling things that should be separate.**
+
+This manifests in many forms. In the small: braiding state and identity together in mutable objects. In the large: conflating the language of communication between services with the implementation language inside them. In data modeling: treating information as a mutable place rather than an accumulation of immutable facts. In API design: conflating "change" with "breakage" when they're two fundamentally different things. Hickey's word for this is "complecting" — weaving separate concerns into a knot. All complexity, in the technical sense, comes from this.
+
+One of the most consequential forms of complecting is **treating information as a place rather than a fact.** Hickey names this anti-pattern **PLOP — Place-Oriented Programming**. You can tell it's happening any time new information replaces old information: an UPDATE statement, an assignment to a field, a cache line overwritten. PLOP made sense when memory cost dollars per byte and disks were measured in kilowords. That constraint is gone, but the habit isn't.
+
+When you model data as a mutable variable — a cell that gets overwritten — you've collapsed four distinct concepts into one: identity (the thing being tracked), value (what's true about it now), time (when that became true), and place (where it's stored). Traditional databases do this. Object-oriented systems do this. Most REST APIs do this. You update records. You patch resources. You mutate state. And then you spend enormous energy managing the consequences: cache invalidation, concurrency locks, audit trails, event logs — all of which are workarounds for the fact that you threw away information that you needed.
+
+Hickey's deepest point is that facts don't change. Bill Clinton was president. That remains true even after someone else became president. The correct model is accretion: new facts accumulate; old facts remain. This isn't a Clojure-ism. It's how history works, how science works, how ledgers work. "Big data" exists as a category precisely because companies discovered their databases had been destroying information, and their logs still had it. The logs were always the correct model.
+
+Once you accept that, immutability follows naturally. If facts are permanent, values are immutable. Immutable values can be shared freely — across threads, processes, languages — without coordination. The entire class of concurrency bugs isn't solved; it evaporates, because there's nothing to coordinate over. You don't lock a fact. Guy Steele makes this point from the parallelism direction: parallel programming is only hard because of shared mutable state. Remove shared mutable state and parallelism isn't a special discipline — it's just computing.
+
+**Immutability is only practical because of persistent data structures.** A naive reading of "never mutate" suggests copying the whole collection on every change, which would be ruinous. Persistent data structures avoid this. They're implemented as trees (specifically, bit-mapped hash tries with ~32-way branching) where an "update" produces a new root that shares almost all of its structure with the old one — only the path from root to the changed node is copied. The result: an update on a map of a million entries touches roughly `log₃₂(1M) ≈ 4` nodes, not a million. Old and new versions coexist; both are valid; neither is corrupted by the other. This is the engineering breakthrough that lets you treat data the way the philosophy says you should. Without structural sharing, immutability is a slogan. With it, immutability is the cheap default. What it buys: lock-free concurrent reads, snapshot semantics for free, time-travel debugging (every prior value is still a valid value), trivial undo, safe sharing across thread/process boundaries, and the ability to take a "photo" of state at any moment without freezing the system to do it. Most modern languages now ship persistent or persistent-ish collections (Scala's `Vector`, Java's `List.of` + Vavr, Rust's `im` crate, Immutable.js, Python's `pyrsistent`). The mechanism is portable; only the defaults differ.
+
+**Simplicity is a precise technical term, not an aesthetic preference.**
+
+Hickey defines "simple" with unusual care: one fold, one braid, one concern. A simple thing does one thing. Complexity is what happens when you weave two concerns together into a knot — what he calls "complecting." The knot isn't just aesthetically displeasing; it's cognitively expensive. Humans can hold roughly seven things in working memory. When two concepts are braided together, loading one forces loading the other. Enough braiding and you can no longer reason about the system at all.
+
+This is why the simple/easy distinction matters. Easy means nearby, familiar, low-friction to use *right now*. Simple means few entanglements, which enables reasoning, which enables change. These pull in opposite directions. The frameworks and ORMs and "batteries included" approaches that feel easy impose enormous hidden complexity — and you discover it when you try to change something. Real agility (not process-agility, not standup-agility) comes from structural simplicity. You cannot refactor your way out of a fundamentally entangled design.
+
+**Design is pulling things apart.**
+
+The instinct of most programmers is to add structure. Design, in this philosophy, is the opposite: finding the places where two things are unnecessarily joined and separating them. Stuart Sierra's component system captures one concrete expression of this: if your database connection, HTTP server, and background job scheduler are all entangled in global mutable state, you can't test them in isolation and you can't swap implementations. Replace global mutable state with records that carry their dependencies explicitly, and suddenly you can start and stop subsystems, test with in-memory fakes, and reason about initialization order.
+
+**Transducers are the canonical worked example of decomplecting.** Most languages implement `map`, `filter`, and `reduce` separately for every container type: there's a `map` for lists, another for streams, another for observables, another for channels, another for async iterables. Each rewrite re-entangles three concerns: the *transformation* (what you're doing to each element), the *source* (where elements come from), and the *context* (how the process is driven — eagerly, lazily, asynchronously, in parallel). Transducers pull these apart. A transducer is a transformation expressed without reference to source or context: it knows how to take a "step function" and return a modified step function, nothing more. You compose transducers with ordinary function composition. The same composed transformation can then be applied to a collection, a lazy sequence, a channel, an observable, or a reduction — the *context* supplies the step function and the source. The payoff is concrete: a hundred functions operating on one abstraction (Perlis's adage applied), no intermediate collections between pipeline stages, and one implementation of `map` instead of N. The principle generalizes far beyond Clojure: any time you find yourself writing the same transformation logic against different containers, the transformation and the container are complected, and you can separate them.
+
+Stuart Halloway extends this to debugging: when you can't separate observation from execution, you can't investigate. The REPL-driven development he describes isn't about Clojure's interactive environment specifically — it's about the principle that functions should produce data you can observe and reason about, not side effects you can only see by running the whole system. A tight feedback loop isn't just pleasant; it's the mechanism by which you catch mistakes early, before they braid into other mistakes.
+
+**Every interface is a social contract.**
+
+Evan Czaplicki, writing from the perspective of open-source language design, makes explicit what most backend systems learn the hard way: public APIs create obligations. The moment you expose an interface, someone builds on it. Narrowing what you accept, or reducing what you provide, breaks them. Hickey formalizes this in *Spec-ulation* as the complete set of safe changes: **accretion** (provide more), **relaxation** (require less), and **fixation** (correct clearly wrong behavior without changing what's provided or required). That's it. Every other change — requiring more, providing less, repurposing a name for something incompatible — is breakage. The point isn't that you must never break anything; it's that "change" as a concept hides this distinction, and tools like semantic versioning launder breakage as routine maintenance. Once you name the three safe moves, the temptation to "just rename it" loses its disguise.
+
+This applies inside a single system as much as between systems. If your internal services make hard assumptions about the shape of data they receive, every schema change is a migration event. If your information model is associative — maps of named fields rather than ordered positional structs — adding a new field affects nothing. Old consumers see what they need; new consumers see the rest. Order dependencies (positional arguments, ordered tuple protocols, positional CSV columns) are fragility baked into the interface.
+
+The language of communication between components matters more than the implementation language inside components. This is Hickey's "Language of the System" argument: a system's real identity is in the names and structures of the information flowing between its parts. Get that wrong and no amount of clean internal code compensates. The information design is the design.
+
+**The hardest problems aren't technical.**
+
+Alan Kay distinguishes invention from innovation and argues that most of what the industry calls progress is just packaging existing ideas in more marketable forms. Real invention requires a long horizon — decades, not quarters — and most organizations aren't set up for it. The PARC researchers didn't invent Ethernet because it was on a roadmap; they invented it because they had infrastructure, time, and latitude to explore.
+
+This sounds removed from backend systems design, but the implication is direct: architecture decisions compound over years. A choice that's locally convenient in month one can cost a hundred times more in month thirty-six. Hickey's hammock-driven development makes the same point from the other direction: the cheapest place to fix a bug is before you write the code. Bugs that survive to production are almost never typos; they're misconceptions baked in at design time. Tests catch implementation errors; they can't catch design errors. Only thinking catches design errors.
+
+**The integrated picture.**
+
+Everything connects. Immutable values enable safe sharing. Safe sharing enables parallelism. Parallelism enables scale. Simplicity (separated concerns) enables reasoning. Reasoning enables confident change. Confident change is what real agility means.
+
+The data model sets the trajectory. A system built on mutable state in the middle — records that get updated in place, objects that carry identity and value together — will fight you at every scale. A system built on accumulated facts, immutable values, and functions that transform them will compose, parallelize, and evolve in ways that surprise you pleasantly rather than painfully.
+
+None of this is Clojure-specific. Clojure is a particular embodiment of these principles — but the principles predate Clojure, survive any language, and apply equally to a Go service, a Postgres schema, a Kafka topic design, or a REST API contract.
+
+---
+
+## Section 2: Per-Speaker Teachings
+
+### Rich Hickey
+
+Hickey's central contribution is a set of distinctions so fundamental that once you see them, you can't unsee them. Simple vs. easy. Values vs. places. Information vs. process. Essential vs. incidental complexity. Each distinction sounds obvious stated plainly, and yet nearly every mainstream framework and language default violates them.
+
+The simple/easy distinction is the one most worth sitting with. Easy is relative to you: your training, your tools, your familiarity. Simple is objective: a thing with one fold, one concern. These routinely trade off against each other. Rails is easy. CRUD with an ORM is easy. They're both enormously complex — in the technical sense of having many braided concerns. The price of that complexity is paid when you try to change something. By then, the "easy" choice has become an expensive constraint.
+
+The values/places distinction is where his philosophy of information lives, and it's grounded in philosophy, not just pragmatics. In "Are We There Yet?" Hickey draws explicitly on Alfred North Whitehead's process philosophy — the idea that reality consists not of objects that change, but of processes that produce successive immutable states. "There's no such thing as a mutable object. We've invented them. We need to uninvent them." An identity (Fred, the river) is not a thing that changes; it's a label we attach to a causally-related sequence of immutable values over time. Time itself is derived from this succession, not the other way around. Whitehead's phrase: "there's a becoming of continuity" — the process creates the appearance of continuity, not the reverse.
+
+This isn't just philosophical musing. It has direct design consequences. If identity is a sequence of values, then you need: (1) immutable values for each point-in-time state, (2) managed references that coordinate atomic succession from one value to the next, and (3) the ability for observers to perceive values without participating in the timeline. Different coordination needs get different reference types: atomic (single identity, synchronous), transactional (multiple identities, synchronous), agent (asynchronous). The mainstream alternative — mutable objects with locks — conflates identity, value, state, and time into a single thing, and then tries to paper over the consequences.
+
+The hardware argument reinforces this but doesn't originate it. We modeled data as mutable places because memory was expensive in the 1960s. That constraint is gone. But even if it weren't, the Whiteheadian argument would stand: the model is wrong because it doesn't match how information actually works. Facts accrete; they don't get overwritten.
+
+His treatment of composition deserves particular attention. Simple things compose into simple wholes. Complected things compose into complected wholes — and each layer of composition amplifies rather than contains the entanglement. This is why "pull things apart" is design: each separation is an investment that pays compound interest in every future composition. Conversely, every convenience shortcut that entangles two concerns slightly is a debt that compounds similarly.
+
+Spec-ulation (2016) is Hickey's most pointed talk, and it's not about clojure.spec the library — it's a rant about semantic versioning and the culture of breaking changes in software ecosystems. His argument proceeds in layers. First, he shows that the actual dependency truth lives at the function-call level, not at the artifact level — your code calls specific functions by name, but your dependency declarations point at entire JARs, most of which you don't need. Artifacts are collections of namespaces; namespaces are collections of functions. The only operations on a collection are adding and removing members. Adding is growth. Removing is always breakage.
+
+From this he derives that "change" is not a thing — it's one of two things: growth or breakage. Growth means: provide more, require less, fix bugs. Breakage means: require more, provide less, rename things incompatibly. Semantic versioning is broken because its biggest semantic — the major version bump — is a recipe for shipping breakage. "What does it mean? It means you're screwed." His alternative: never break anything. If you need an incompatible function, give it a new name (foo-2, or a new namespace). Old and new coexist. This turns breakage into accretion, and accretion is how Maven Central works — "an accreting collection of immutable things" that never breaks and never versions itself. Dependency hell is mutability hell, just at a different scale.
+
+Maybe Not (2018) addresses a specific technical problem: how schema and spec systems handle optionality. Hickey's argument is that bundling required/optional designations into the schema definition itself (as most type systems and clojure.spec's own `s/keys` do) is a mistake, because what's "required" depends entirely on context. A function that looks up movie times needs a user's ID and zip code. A function that ships an order needs their full name and complete address. Both operate on "user" data, but they require different subsets. No single declaration of "user has these required fields and those optional ones" can express both.
+
+His solution separates three concerns that schemas typically conflate: attributes (individual named types — `::zip` is an int), schemas (which attributes *can* appear together — a user *can* have id, name, address), and selections (which attributes are *required* in a specific context — get-movie-times needs id and zip). Schemas describe shape without implying requirements. Selections describe requirements without being locked to one shape. This is a spec system designed for growth — adding a new attribute to a schema breaks nothing, because no existing selection demanded it.
+
+What Hickey is ultimately arguing across all these talks is that correctness — not just functional correctness, but the ability to reason about a system confidently — depends entirely on structural simplicity. Tests don't provide this. Type systems don't provide this. Both can coexist with profoundly complex systems; they catch errors within the complexity but don't reduce it. Only design reduces complexity. Only separating concerns, choosing values over places, and refusing to complect what should be separate can produce a system that a human being can actually understand. And understanding is the prerequisite for everything else: debugging, changing, scaling, explaining.
+
+Design in Practice (2023) is the most concrete of his talks. It's explicitly about demystifying design — "not just going to the hammock." He breaks design into phases (Describe, Diagnose, Delimit, Direction, Design, Dev), each driven by a framework of four questions borrowed from a Jesuit teacher: Where are you at? Where are you going? What do you know? What do you need to know? The first two are what standups address. The latter two are what's usually missing — they orient activity around expanding understanding rather than just checking off tasks. He advocates the Socratic method as a team practice, precise naming (use the dictionary, go to the etymology, let the word break when your thinking changes), glossaries maintained throughout a project, and writing as a thinking tool rather than an archival activity. The key reframe: design progress is measured by increasing understanding, not by artifacts produced or checklists completed.
+
+*Transducers* (2014) is worth study even if you never write Clojure, because it's the clearest demonstration of what "decomplecting" actually looks like in code. Hickey notices that `map`, `filter`, and `mapcat` have been independently re-implemented for collections, lazy sequences, streams, channels, and observables — and that each implementation re-fuses the *transformation* (apply `f`) with the *traversal* (walk a list, pull from a stream, read from a channel) and the *construction* (cons onto a list, push to a buffer, fire an observer). His move: extract the transformation as a function that takes a "reducing step" and returns a modified reducing step. Now `map f` is a transducer; it doesn't know whether it'll be run over a vector or a channel. The context — `into`, `sequence`, `transduce`, `chan` — supplies the step. Composition with `comp` builds pipelines that work uniformly across contexts, with no intermediate collections. The technique transfers to any language with first-class functions: Rust iterators, JS array methods, and RxJava operators are all partial implementations of the same idea, usually with the transformation and context still partially entangled.
+
+*Value of Values* (2012) is where the term **PLOP** appears. Hickey gives the place-oriented anti-pattern a name so it can be discussed without circumlocution. The talk's other contribution is enumerating what immutable values actually buy you, beyond "they're safer": they can be shared without coordination, they support reproducible results (a function of values is testable; a function of places is conditional on the place's current contents), and they're trivially fabricated — you can write a value literal in any language, but you can't fabricate an instance of someone's bespoke class without their constructor. The argument from programmer self-interest is sharp: every developer already uses immutable values for the things they care about — source control, build artifacts, log files — and would never accept place-oriented alternatives for those. The question is why we tolerate it for our application data.
+
+*Effective Programs* (2017) is Hickey's most direct engagement with static type systems, and worth singling out because an LLM applying the rest of his philosophy to a typed language will go wrong without it. His critique is not "types are bad." It's that types as commonly used describe *what's there now* — the shape of a single function's arguments and return — and bundle requiredness into the shape declaration. That's fine for code in the small. It misfires at system boundaries, where the relevant question is "what does this *message* mean?" and where requiredness is context-dependent (the same `User` record is required-with-zip for billing and required-with-address for shipping). Specs, in his framing, describe possibilities — "this attribute, when present, is an integer in this range" — and selections describe context-specific requirements. The lesson for typed languages: use the type system for in-the-small correctness, but model your *information* (the wire format, the database, the public API) with open, additive, named-attribute structures that grow by accretion. Closed structs with positional fields are PLOP for schemas.
+
+Hammock-driven development rounds this out with a process claim: the right time to invest in design is before implementation, not after. Most bugs are misconceptions, not typos. Writing everything down, repeatedly reconsidering from different angles, sleeping on the problem, actively looking for tradeoffs — these aren't luxuries. They're the cheapest form of correctness. A misconception caught in design costs nothing. Caught in code review, it costs rework. Caught in production, it costs trust and possibly data.
+
+### Stuart Halloway
+
+Halloway's contribution is empiricism applied to software development. Where Hickey works at the level of philosophy and design principles, Halloway asks: given that something is broken, how do you figure out why? His answer consistently returns to: form a hypothesis, run a minimal experiment, let the evidence decide.
+
+The Sherlock Holmes framing is apt. Holmes doesn't fix symptoms; he traces to causes. In code, this means resisting the urge to apply the obvious patch and instead asking why the bug exists at all. Git history is forensic evidence: files that change together are coupled whether or not the architecture diagram shows a connection. Hotspots (files that change most frequently) often indicate design failures rather than busy features. The history of a codebase is a record of all the places where the design created friction.
+
+His debugging methodology is rigorous in a way that most developers' debugging is not. Change exactly one variable. Build a chain of confirmed hypotheses. Don't skip to a fix without understanding the mechanism. This discipline matters more than speed in most debugging situations — the time you "save" by guessing and patching is almost always paid back with interest when the bug reappears in a different form.
+
+The REPL-driven development talk adds a principle that transcends interactive environments: functions should produce data you can inspect. A function that takes some input and returns a value is easy to test, easy to verify, easy to reason about in isolation. A function that takes some input and fires off a chain of side effects you can only observe by running the full system is none of those things. The design implication is real: prefer functions that return data over functions that act on the world directly. Wrap the side effects at the edges; keep the interior pure.
+
+### Stuart Sierra
+
+Sierra's contribution starts from a specific, concrete problem: where does the state go in a Clojure application? OO languages have an obvious answer — a class has fields, a constructor, lifecycle methods. Clojure namespaces are not classes. They can't be instantiated or parameterized. So the default is `def`, which creates global singletons. Sierra's earlier talk "Clojure in the Large" recommended making state local — passing it as arguments rather than reaching into globals. People responded by putting all state in one big map and passing it everywhere. This was better, but it recreated global state in a different form: everything could see everything, and ordering of initialization was implicit.
+
+Components solve this by giving each piece of stateful behavior its own record with declared dependencies, a pure constructor (no side effects), and lifecycle methods (start/stop) that handle resource management. A system is just a map of components. When you start the system, it topologically sorts the dependency graph, starts each component in order, and assoc's each component's dependencies into it. The result: every function receives exactly what it needs, nothing more.
+
+The real motivation was REPL-driven development. When you reload code in a running REPL, stateful resources (database connections, HTTP servers, thread pools) need to be stopped and restarted cleanly. Components provide the lifecycle management for that — stop the world in reverse dependency order, reload code, start everything fresh. Testing benefits follow naturally: swap a real database for an in-memory version by assoc'ing a different implementation into the system map before starting it. Sierra calls this "associative injection" and contrasts it with var-level mocking (`with-redefs`, `binding`), which is scoped to time — it creates a window during which the alternate world is true, and if anything asynchronous escapes that window, you get race conditions. Associative injection is scoped to data flow instead, so it works correctly regardless of threading.
+
+The deeper principle is about scope. Global mutable state is the worst case because any part of the system can affect any other part at any time. State in a component's record is scoped to that component's lifecycle. State in a local variable is scoped to one invocation. The smaller the scope, the easier to reason about.
+
+### Alex Miller
+
+Miller's focus on dependency management sounds like a narrow operational concern, but the underlying insight is architectural. He observed that dependency management tools conflate two separate problems: declaring what you want and resolving what you get. When the resolution algorithm silently picks a winner in a version conflict, you've lost control of your build. The system is lying to you about what it's actually running.
+
+His principle is that version conflicts should fail loudly. Forcing the developer to make an explicit decision is more work in the short term and correct behavior in the long term. Silent resolution is a form of incidental complexity — the tool is making decisions that belong to you without telling you it's doing so.
+
+More broadly, he argues that dependency declarations should be honest. Local directories and git repositories as dependency sources enable the correct workflow for cross-library development: you change a library and test the consumer *of* that library against the change, in the same checkout, before publishing anything. Reproducibility — the same command producing the same result every time — is the foundation of operational sanity.
+
+### David Nolen
+
+Nolen applies functional principles to UI state management. His core insight is that the entire view is a function of state. Not a piece of the view. Not the changed parts. Everything. This sounds expensive but, with structural sharing in immutable data structures, it's fast enough to be practical and conceptually much simpler.
+
+The UI architecture that follows: events update a central immutable state atom; the entire view is re-derived from that state. Components become pure functions of their input data. A bug in the rendered output is reproducible by finding the state snapshot that produces it and passing that state to the render function. This is testability that object-oriented UI frameworks make essentially impossible.
+
+The unidirectional data flow constraint (events → state → view, never view → state directly) eliminates an entire class of bugs where component A's mutation of shared state surprises component B. The directional constraint isn't just aesthetic discipline; it's what makes the system locally reasoned. Any component can understand its behavior without understanding the full event history of every other component.
+
+The broader lesson for backend systems: if your service processes events by updating shared mutable objects, you have the same problems Nolen diagnosed in UI frameworks. If it processes events by producing new values derived from old values, you have the same tractability gains.
+
+### Alan Kay
+
+Kay's talk covers far more ground than a single thesis. He tells the history of Xerox PARC — personal computers, GUIs, laser printers, Ethernet, "real object-oriented programming" (not what C++ and Java became), desktop publishing — all done by about two dozen people in five years, at roughly $10M/year in today's dollars, generating roughly $40 trillion in wealth. The central mechanism: they bought their way into the future using Moore's Law in reverse. Each Alto cost ~$85,000 because it had the computing power of machines that wouldn't be affordable for another fifteen years. That's why they could do hundreds of user-interface experiments without optimizing. That's why they could explore ideas that seemed impractical.
+
+The distinction between invention and innovation (from Regis McKenna) structures the talk. Invention creates gating technologies — paradigm shifts that enable entire new industries. Innovation packages existing inventions for the market. Both are difficult. But invention generates orders of magnitude more value, and almost nobody funds it anymore. PARC's inventions enabled thousands of incremental companies. A single inventor like Newton changed the context of human thought so fundamentally that virtually every technology company since is downstream of his work. Knowledge dominates IQ: Henry Ford could do things Leonardo couldn't, not because he was smarter, but because he was born into a century that had the gasoline engine.
+
+Kay's model of the mind matters here. We each have a "ghost" (our beliefs, what we call normal, what we call reality) and a "dream" (our moment-to-moment consciousness, which is actually a constrained hallucination). The ghost distorts perception — we literally don't see what's in front of us when it contradicts our beliefs (he demonstrates this with size constancy). "Normal means almost asleep." Most people — 95% — are instrumental reasoners who judge new ideas by whether they advance their current goals. Only about 1% are both intrinsically interested in new ideas and inner-directed enough to pursue them without social approval. The 80% (instrumental + socially-directed) can only adopt something when the group sanctions it — which means they literally cannot do something "just because it's a good idea."
+
+The practical translation for architecture: the "Wayne Gretzky game." Put the puck 30 years out — something that would be cool to have, with no visible path to getting there. Work backward to 10-15 years (what would this look like as a real system?), then to 5 years (what research would it need?), then to now (what can we build today that lets us explore?). A five-year research horizon is the minimum for serious invention. Set a three-year horizon and your engineers will do completely different (worse) things. The present is "the least important time we live in." Once you see it as a construction rather than reality, you can construct something else.
+
+### Guy Steele
+
+Steele's talk about parallel programming is, at its core, a talk about purity. His argument: parallel programming is only hard because of shared mutable state. Remove shared mutable state, and parallelism falls out naturally from pure functions on immutable data.
+
+This inverts the usual framing. Most treatments of parallelism ask: given that we have mutable state, how do we coordinate safely? Steele asks: why do we have mutable state in the first place? If your functions take data in and produce data out without touching anything external, you can run a hundred of them simultaneously without any coordination at all. Map-reduce is just one formalization of this: divide the work into independent units (map), run them in parallel, combine the results (reduce).
+
+The principle carries beyond parallelism into testability, debugging, and reasoning. Pure functions are the simplest thing you can have: same input, same output, always. Every deviation from purity — accessing shared state, reading the current time, writing to a file — is a braid that must be tracked and reasoned about separately.
+
+### Evan Czaplicki
+
+Czaplicki writes from the experience of maintaining Elm, a language with a small, passionate user base and extremely high API-compatibility requirements. His lessons are about the human side of technical decisions.
+
+A public API is a social contract. The moment users depend on behavior, that behavior becomes an obligation. Every field you expose, every parameter you accept, every return value you emit is a constraint on your future self. Most API designers underestimate this because they're thinking about what they're adding, not about what that addition commits them to forever.
+
+Scope discipline is underrated. The most successful projects succeed by doing one thing well and saying no to everything adjacent. This is hard because adjacent things feel cheap to add — they're already close to what you're doing. But each addition is a new contract, a new interaction to test, a new dimension of complexity. "No" is the most important word for a project's long-term health. The ability to say no requires clarity about what the project is *for*.
+
+The compatibility argument applies equally inside a single system: internal interfaces that grow by accretion remain stable; internal interfaces that get refactored and narrowed break the callers.
+
+---
+
+## Section 3: The Clojure Mindset — Universal Principles
+
+**1. Distinguish simple from easy.**
+Easy means low friction right now, for you, given your background. Simple means few entanglements, few braided concerns. These often conflict. Frameworks and ORMs are easy. They are rarely simple. Optimize for simple; accept that it may be harder in the short run. Simplicity pays back over months and years; the difficulty of "easy" arrives when you try to change something.
+
+**2. Complexity is braiding.**
+Two concerns that should be separate but are woven together — that's complexity in the technical sense. It's not about lines of code or number of moving parts. A large system can be simple if the parts are genuinely independent. A small system can be complex if everything is entangled. The question to ask: can I change this one thing without touching that? If not, they're braided.
+
+**3. Information is not a place.**
+Facts don't change. New facts accrue. If your data model overwrites information — updating records rather than appending events — you've lost the ability to answer "what was true at time T?" and introduced an entire class of concurrency problems. Append-only models have neither problem.
+
+**4. Separate identity, value, state, and time.**
+These four concepts are distinct and should be handled separately. Identity is the logical thing being tracked. Value is what's currently true about it. State is the sequence of values over time. Time is when each value was true. Conflating any two creates unnecessary problems. A mutable object conflates all four.
+
+**5. Pure functions are the simplest thing.**
+A function that takes values in and produces a value out, without touching anything external, is maximally simple: same input, same output, always. It can be tested in isolation, reasoned about in isolation, run in parallel, cached, composed. Every deviation from this — shared state access, time-of-day reads, network calls — must be managed separately. Put impurity at the edges; keep the interior pure.
+
+**6. Design is pulling things apart.**
+The instinct is to add structure and put things together. Real design runs the other direction: find the places where two concerns are unnecessarily joined and separate them. Each separation is an investment that compounds. When things are separate, you can change one without touching the other.
+
+**7. Interfaces are social contracts.**
+Once you expose an interface, someone builds on it. Valid changes: adding what you provide, relaxing what you accept, fixing clearly broken behavior. Invalid changes: removing what you provide, restricting what you accept. Any time you're tempted to break an interface, the question is not "can I do this?" but "what are my users doing that this would break?"
+
+**8. Only grow interfaces; never narrow them.**
+This is the structural condition for evolving a system without coordination failures. A service that can extend its data without breaking existing consumers can evolve independently. A service that must negotiate schema changes with all consumers is perpetually blocked.
+
+**9. Data should be generic; behavior should be functions on data.**
+Wrapping information in bespoke classes ties the data to a specific implementation. Generic maps, records, and associative structures can be processed by generic algorithms, serialized uniformly, and evolved independently of any specific consumer. Information should be stupid and portable. The smarts go in functions that operate on it.
+
+**10. Validate at boundaries, not everywhere.**
+Checking invariants at every point creates coupling: every function knows about the invariants of every other function's outputs. Better: validate rigorously at system entry points, trust data inside the system, and validate again at system exit points. Cleaner code, better error messages, failures closer to their cause.
+
+**11. The system's identity is in its communication language.**
+What programming language you use inside a service matters far less than the names and structures of the data flowing between services. A well-designed information model that both services understand is worth more than perfect internal architecture in either service. Get the naming right, get the shapes right, document them explicitly, and treat them as commitments.
+
+**12. Understand the problem before solving it.**
+Most bugs are misconceptions, not typos. Tests catch implementation errors but not design errors. The cheapest place to fix a design error is before you write any code. Writing down the problem, finding the unknowns, looking hard for tradeoffs, sleeping on it — this is the cheapest correct path through a hard problem.
+
+**13. Make things observable.**
+If you can't see what a component is doing without running the whole system, you've entangled observation with execution. Prefer functions that return data you can inspect over functions that fire side effects you can only infer. Prefer explicit state over implicit state. Prefer named outputs over positional ones.
+
+**14. Null serves too many masters. Be explicit about absence.**
+When "no value" and "error occurred" and "not yet computed" are all represented by the same sentinel value, every consumer must disambiguate. The disambiguation logic scatters through the codebase and is rarely consistent. Be explicit about what kind of absence you mean. Fail fast when you encounter unexpected absence.
+
+**15. Scope discipline is underrated.**
+Most successful systems succeed by doing one thing well and saying no to everything adjacent. Each addition is a new contract, a new interaction to test, a new dimension of complexity. "What is this system for?" must have a crisp answer. If it doesn't, every adjacent request looks reasonable.
+
+---
+
+## Section 3.5: Named Anti-Patterns
+
+These are the recurring failure modes the philosophy is reacting against. Naming them is half the value — once you can point at PLOP or complecting in a concrete piece of code, the conversation becomes a design discussion instead of a taste argument.
+
+**PLOP — Place-Oriented Programming.** Treating storage locations as the unit of information. Symptom: an UPDATE statement, an assignment that overwrites prior data, a cache that loses what was there before. Diagnostic: ask "could I answer the question *what was true at 3pm yesterday?* without consulting a separate log?" If no, the data model is place-oriented. Fix: append, don't overwrite. Make the prior value still queryable.
+
+**Complecting.** Braiding two concerns into one construct so that you cannot reason about, change, or test either in isolation. Examples: a class that mixes identity with value (mutable objects), a function that mixes computation with I/O, an ORM model that mixes schema with persistence with validation with serialization, an iterator that mixes traversal with transformation. Diagnostic: ask "to change X, must I touch Y?" If yes, they're complected. Fix: separate them — usually by introducing a data structure that one side produces and the other consumes.
+
+**Easy mistaken for simple.** Reaching for a tool because it has a one-line install or a friendly tutorial, without auditing how many concerns it bundles. Rails, Django, Hibernate, and Spring are easy and complex. The tax is paid later, when you try to change behavior the framework assumed was fixed. Diagnostic: count distinct concerns the tool conflates (routing + persistence + validation + serialization + auth). The higher the count, the higher the future change cost.
+
+**Breakage disguised as change.** Treating "we're on v2 now" as authorization to rename, remove, or restrict things callers depend on. SemVer's major version bump is the canonical disguise. Diagnostic: classify every change as accretion (provide more), relaxation (require less), fixation (correct wrong behavior), or breakage. If you can't fit it in the first three, you're breaking your consumers.
+
+**Required-by-default schemas.** Declaring requiredness at the type or schema level, so the same record shape can't serve two contexts with different needs. Manifests as proliferating "DTO" variants — `UserCreate`, `UserUpdate`, `UserView`, `UserSummary` — each a near-copy of the others. Diagnostic: count how many near-duplicate types exist for the same logical entity. Fix: describe the attributes once, declare requiredness per-call-site.
+
+**Positional protocols.** Ordered arguments past the second or third position, ordered tuple fields, ordered CSV columns without headers, ordered JSON arrays where each position has a different meaning. Adding a field is a breaking change; readers must know the order. Diagnostic: "can I add a new field without coordinating with every consumer?" If no, it's positional. Fix: name everything.
+
+**Global mutable state.** Module-level variables that any code can read or write. Symptom: tests that fail when run in a different order, behavior that depends on import order, "works on my machine" bugs. Diagnostic: grep for top-level `var`, `let mut`, package-level mutable vars, singletons, or anything resembling `os.environ` accessed deep inside business logic. Fix: pass the state explicitly (Sierra's Components pattern), or push the mutation to an explicit boundary.
+
+**Stringly-typed everything.** Using strings for things that have structure (paths, IDs, dates, currencies, enums) and parsing/validating ad hoc at every call site. Diagnostic: count how many places parse the same string format. Fix: parse once at the boundary, carry structured values internally.
+
+**Update-in-place state machines.** A `status` column that overwrites itself: `pending` → `processing` → `done` → (later) `refunded`. The current value is the only one you can query, so reconstructing history requires audit-log archaeology. Diagnostic: try to write the query "how long did this order sit in `processing`?" If the answer requires joining against a separate events table, the primary model is PLOP. Fix: model the events as the primary record, derive the current status from them.
+
+**Observation entangled with execution.** A function whose only output is side effects, so the only way to know what it did is to run the whole system. Diagnostic: "can I unit-test this without mocking five things?" Fix: return the data; let a thin outer layer perform the effect. (Halloway's REPL-driven development point.)
+
+**Scope creep through "while we're at it."** Adding capabilities adjacent to the core mission because they feel cheap. Each addition is a new contract, a new failure mode, a new dimension of testing. Diagnostic: ask "what is this system *for*?" — if the answer takes more than a sentence, scope discipline has already eroded.
+
+---
+
+## Section 3.6: Worked Examples
+
+Three short before/after sketches that show the principles applied. None require Clojure to read.
+
+### Example 1 — Decomplecting transformation from container (transducers, translated)
+
+**Before** (TypeScript). Every transformation is written separately for arrays, async iterators, and observables:
+
+```ts
+const labeled1 = bags.filter(b => !b.isFood).map(b => label(b));            // array
+const labeled2 = await collect(asyncFilter(asyncMap(stream, label), p));    // stream
+observable.pipe(filter(b => !b.isFood), map(label)).subscribe(...);         // rx
+```
+
+Three implementations, three bugs to keep in sync, intermediate arrays allocated by `filter().map()`.
+
+**After.** Define the transformation once, against a generic "step" function. Each context supplies its own step:
+
+```ts
+type Step<Acc, In> = (acc: Acc, x: In) => Acc;
+type Transducer<In, Out> = <Acc>(step: Step<Acc, Out>) => Step<Acc, In>;
+
+const filtering = <T>(pred: (x: T) => boolean): Transducer<T, T> =>
+  step => (acc, x) => pred(x) ? step(acc, x) : acc;
+
+const mapping = <In, Out>(f: (x: In) => Out): Transducer<In, Out> =>
+  step => (acc, x) => step(acc, f(x));
+
+const processBags = compose(filtering(b => !b.isFood), mapping(label));
+// usable against arrays, async iterators, observables — each context plugs in its own step
+```
+
+The transformation no longer knows what it's transforming over. Same recipe, any container.
+
+### Example 2 — PLOP → Accretion (order status)
+
+**Before** (Postgres). A single mutable column. History is unrecoverable:
+
+```sql
+CREATE TABLE orders (id uuid PRIMARY KEY, status text, updated_at timestamptz);
+UPDATE orders SET status = 'shipped', updated_at = now() WHERE id = $1;
+```
+
+Question "how long did order X sit in `processing`?" requires an audit table that should have been the primary model.
+
+**After.** Events are the record; current status is derived:
+
+```sql
+CREATE TABLE order_events (
+  order_id   uuid NOT NULL,
+  event      text NOT NULL,         -- 'created' | 'paid' | 'shipped' | 'refunded'
+  occurred_at timestamptz NOT NULL,
+  payload    jsonb
+);
+CREATE INDEX ON order_events (order_id, occurred_at);
+
+-- current status is a view, not a column
+CREATE VIEW orders_current AS
+  SELECT DISTINCT ON (order_id) order_id, event AS status, occurred_at
+  FROM order_events ORDER BY order_id, occurred_at DESC;
+```
+
+The history question is now trivial. Reasoning about concurrent state transitions is also simpler: two events with the same timestamp are still two facts, not a lost update.
+
+### Example 3 — Components / explicit dependencies (Go)
+
+**Before.** Package-level globals; initialization order is implicit; testing requires monkey-patching:
+
+```go
+var DB *sql.DB
+var Cache *redis.Client
+
+func GetUser(id string) (*User, error) {
+    if u, ok := Cache.Get(id); ok { return u, nil }
+    row := DB.QueryRow("SELECT ... WHERE id = $1", id)
+    // ...
+}
+```
+
+To test `GetUser`, you must reach into the package and replace `DB` and `Cache`. Tests can't run in parallel; one test's setup leaks into another's.
+
+**After.** Dependencies passed explicitly; lifecycle is a constructor:
+
+```go
+type UserService struct {
+    db    *sql.DB
+    cache Cache  // interface, not a concrete client
+}
+
+func NewUserService(db *sql.DB, cache Cache) *UserService { return &UserService{db, cache} }
+
+func (s *UserService) GetUser(id string) (*User, error) { /* uses s.db and s.cache */ }
+```
+
+Now tests inject a fake `Cache` directly. Two `UserService` instances with different DBs can coexist. Initialization order is encoded in the type signature — you literally cannot construct a `UserService` without first having a `*sql.DB`.
+
+---
+
+## Section 4: Diagnostic Questions for Architecture Review
+
+Use these when evaluating any architecture plan. The examples lean toward a Go backend re-architecture (the original context this section was written for), but every question applies equally to a frontend codebase, a data pipeline, an ML system, or a library API.
+
+### Complexity
+
+- Can you explain the system to a new engineer using fewer than ten distinct concepts? If not, are each of those concepts genuinely necessary, or are several of them the same concept in different forms?
+- For any two components A and B: if we change A's internal implementation, must we change B? If yes, why? Is that coupling load-bearing, or is it an artifact of how the boundary was drawn?
+- Are there concerns that are currently joined that don't need to be? What would it cost to separate them now vs. in six months?
+- Where are the hotspots — the files or services that change most frequently? What does the change history tell you about whether those hotspots are caused by design problems?
+- How many things must a programmer hold in their head simultaneously to make a correct change here? Can that number be reduced?
+
+### State & Time
+
+- Where is mutable state in this system, and who can change it? Is that scope as small as possible?
+- Can you query "what was the state at time T?" for any significant piece of state? If not, when might you need to?
+- When two concurrent requests arrive, what shared state do they contend over? Is any of that contention unnecessary?
+- When information changes — a user updates an email, an order status changes — is the old information discarded or preserved? Under what circumstances might you want the old information?
+- Are events the primary record, with the current state derived from them? Or is the current state primary, with events an afterthought?
+- Does any part of the system have to coordinate with another part just to read data? Why?
+
+### Interfaces & Evolution
+
+- For every internal and external API: which direction can it change without breaking callers? Can it add fields? Can it remove them? Can it restrict accepted inputs?
+- If you need to make a breaking change to an interface, what is the migration path? Is it automated or manual?
+- Are all interface contracts documented explicitly? Is that documentation verified by tests, or only by convention?
+- Are there positional protocols in this system (ordered arguments, ordered tuple fields, ordered columns)? What happens when you need to add a field?
+- Do consumers of this API depend on optional fields being present? What happens when those fields are absent?
+- How many consumers must be modified when this interface changes? Is that number as small as it could be?
+
+### Testing
+
+- Can you test a single subsystem without starting the full system? If not, why not? What would it take to enable that?
+- Are tests testing behavior (observable outputs from inputs) or implementation (specific internal calls)? Implementation tests break when you refactor; behavior tests don't.
+- Where does this system rely on mutable global state? Can that state be isolated so tests don't share it?
+- Are there property-based tests that cover the space of valid inputs, or only example-based tests that cover inputs the author thought of?
+- When a test fails, does the output tell you what was wrong with the system, or only that something was wrong?
+- Is it possible to replay a production failure in a test environment? What information would you need to do that?
+
+### Composition
+
+- Can any subsystem be extracted and run independently (different process, different machine, different language)? If not, what prevents it?
+- When two pieces of this system are combined, does the composition become more complex than either piece alone, or about as complex as the simpler one?
+- Are there well-defined seams where implementations can be swapped — e.g., in-memory storage swapped for real storage, real network swapped for a fake? How much code must change to make that swap?
+- Do the components communicate through data structures or through shared behavior? Data is easier to inspect, serialize, and reason about.
+- When this system scales — ten times the traffic, ten times the data, ten new team members — which parts hold up and which fall over? Is that result predictable from the current design?
+- If you add a new requirement, does it fit into the existing design, or does it require changing the design? What does your answer tell you about whether the current design reflects the actual problem?
+
+---
+
+## Talk Reference
+
+### Rich Hickey (30 talks, 2008–2023)
+Most important:
+- **Simple Made Easy** (2011) — The definitive treatment of simplicity vs. ease, complecting, and architectural agility
+- **Are We There Yet?** (2009) — Whitehead's process philosophy applied to programming; identity as derived from successive immutable values; the epochal time model
+- **The Value of Values** (2012) — Information as facts; decision-making requires temporal data
+- **Hammock-Driven Development** (2010) — Design before code; dual-mind processing; most bugs are misconceptions
+- **The Language of the System** (2012) — Information design between components determines system fate
+- **Deconstructing the Database** (2012) — Databases should be values, not stateful services; time as first-class
+- **Spec-ulation** (2016) — Semantic versioning is broken; "change" is either growth or breakage; dependency hell is mutability hell; never break, only accrete (accretion/relaxation/fixation are the complete set of safe changes)
+- **Maybe Not** (2018) — Schema optionality done wrong; separating attributes, schemas, and selections; context-dependent requirements
+- **Design in Practice** (2023) — Demystifying design as concrete practice; phases (Describe/Diagnose/Delimit/Direction/Design/Dev); Socratic method; writing as thinking
+- **Transducers** (2014) — The canonical worked example of decomplecting: separating transformation from source and from context; one composable abstraction across collections, sequences, channels, and observables
+- **The Value of Values** (2012) — Origin of the PLOP term; enumerates concrete benefits of immutable values (sharing, reproducibility, fabrication); programmer-self-interest argument
+- **Effective Programs** (2017) — Hickey's most direct engagement with static type systems; types-in-the-small vs. information-at-boundaries; why open, additive, named-attribute structures matter for system-level data
+- **Persistent Data Structures and Managed References** — Bit-mapped hash tries; structural sharing as the mechanism that makes immutability practical
+
+### Stuart Halloway
+- **Debugging with the Scientific Method** (2015)
+- **REPL-Driven Development** (2017)
+- **Sherlock Holmes, Consulting Developer** (2019)
+- **Agility & Robustness: Clojure Spec** (2016)
+
+### Stuart Sierra
+- **Components: Just Enough Structure** (2014)
+
+### Alex Miller
+- **Dependency Heaven** (2017)
+
+### David Nolen
+- **The Functional Final Frontier** (2014)
+
+### Alan Kay
+- **The Future Doesn't Have to Be Incremental** (2014)
+
+### Guy Steele
+- **How to Think About Parallel Programming: Not!** (2010)
+
+### Evan Czaplicki
+- **The Hard Parts of Open Source** (2018)

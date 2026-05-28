@@ -20,7 +20,7 @@ From here, "the change" in the steps below means whatever the subject is — a d
 
 **2. Grill for understanding, one question at a time.** Like grill-me, but the subject already exists. Walk down the decision tree its author implicitly made: "why this boundary and not that one?", "what does this assume about its inputs?", "what breaks if X?", "what was the alternative and why was it rejected?". Ask **one question at a time** and give your own recommended answer with each. If a question can be answered by reading the codebase, read it instead of asking. Keep going until the subject has no remaining dark corners for the user.
 
-**3. Compare to best practices.** Now judge the subject against the design philosophy in `../simpler/PHILOSOPHY_SYNTHESIS.md`. Walk the relevant principles and named anti-patterns and say, concretely, where it *aligns* and where it *diverges*:
+**3. Compare to best practices.** Now judge the subject against the design philosophy in `PHILOSOPHY_SYNTHESIS.md`. Walk the relevant principles and named anti-patterns and say, concretely, where it *aligns* and where it *diverges*:
 - Does it separate concerns or complect them? (principle 2, 6; "Complecting")
 - Does it overwrite information or accrete it? (principle 3–4; "PLOP")
 - Is the core pure with effects at the edges, or is computation tangled with I/O? (principle 5)
@@ -30,4 +30,4 @@ From here, "the change" in the steps below means whatever the subject is — a d
 
 Be even-handed: name what the subject does *well* by these lights, not only its faults — drifting toward pure criticism teaches the user less than a fair read. Where it diverges, explain the concrete cost the philosophy predicts and what the simpler shape would have been. This is a learning and evaluation skill, not a refactor — don't edit code unless the user asks.
 
-Read `../simpler/PHILOSOPHY_SYNTHESIS.md` in full before phase 3; sections 3 (Universal Principles) and 3.5 (Named Anti-Patterns) are the rubric.
+Read `PHILOSOPHY_SYNTHESIS.md` in full before phase 3; sections 3 (Universal Principles) and 3.5 (Named Anti-Patterns) are the rubric.

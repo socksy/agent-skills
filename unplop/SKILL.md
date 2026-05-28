@@ -30,4 +30,4 @@ Calibrate. Not every mutable variable is PLOP — a loop counter, a local accumu
 
 This skill is a review by default — report findings, don't rewrite, unless the user asks you to apply a fix.
 
-Read `../simpler/PHILOSOPHY_SYNTHESIS.md` (principles 3–4, the "PLOP" and "Update-in-place state machines" anti-patterns, and Worked Example 2) for the full reasoning.
+Read `PHILOSOPHY_SYNTHESIS.md` (principles 3–4, the "PLOP" and "Update-in-place state machines" anti-patterns, and Worked Example 2) for the full reasoning.

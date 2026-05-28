@@ -26,4 +26,4 @@ For every breakage you find, do two things:
 
 Report as a short table or list: each contract change, its classification, and — for breakages — the impact and the suggested alternative. Don't edit code unless the user asks; this skill is a review.
 
-Read `../simpler/PHILOSOPHY_SYNTHESIS.md` (the "Spec-ulation" notes, principles 7–8, and the "Breakage disguised as change" / "Positional protocols" / "Required-by-default schemas" anti-patterns) for the deeper reasoning this rests on.
+Read `PHILOSOPHY_SYNTHESIS.md` (the "Spec-ulation" notes, principles 7–8, and the "Breakage disguised as change" / "Positional protocols" / "Required-by-default schemas" anti-patterns) for the deeper reasoning this rests on.
