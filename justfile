@@ -4,6 +4,6 @@
 sync:
     @for skill in api-ok unplop grok; do cp simpler/PHILOSOPHY_SYNTHESIS.md "$skill/PHILOSOPHY_SYNTHESIS.md"; done
 
-# Install every skill in this repo globally for Claude Code.
-install: sync
-    npx -y skills add . --skill '*' --agent claude-code --global --yes
+# Install every skill in this repo globally. Override the agent: `just install '*'`.
+install agent="claude-code": sync
+    npx -y skills add . --skill '*' --agent '{{agent}}' --global --yes
