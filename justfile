@@ -3,3 +3,7 @@
 # Idempotent: run after editing simpler/PHILOSOPHY_SYNTHESIS.md.
 sync:
     @for skill in api-ok unplop grok; do cp simpler/PHILOSOPHY_SYNTHESIS.md "$skill/PHILOSOPHY_SYNTHESIS.md"; done
+
+# Install every skill in this repo globally for Claude Code.
+install: sync
+    npx -y skills add . --skill '*' --agent claude-code --global --yes
