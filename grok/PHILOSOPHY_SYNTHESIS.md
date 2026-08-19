@@ -246,39 +246,99 @@ These are the recurring failure modes the philosophy is reacting against. Naming
 
 ---
 
-## Section 3.6: Worked Examples
+## Section 3.6: Complecting at the Code Level
 
-Three short before/after sketches that show the principles applied. None require Clojure to read.
+Everything above is about systems. This section is about a diff: a few hundred lines of Rust, Go, TypeScript, Python, whatever, written by someone who asked for it to be made simpler.
 
-### Example 1 — Decomplecting transformation from container (transducers, translated)
+First, the trap. "Simplify" has a folk meaning that has nothing to do with this document: fewer lines, fewer files, less repetition, a cleverer expression, a more "reusable" helper, a pattern from a well-known book. Those are metrics of *ease* (familiar, short, nearby) and sometimes of compression. They are not simplicity and several of them actively produce complexity. A clever one-liner that fuses three concerns is more complex than the six lines it replaced. A generic helper that serves two unrelated call sites has just coupled them. Do not reach for those metrics. The only test is Hickey's: **to change this, must I touch that?** Fewer entanglements, not fewer characters. Line count, nesting depth, and function size are useful *proxies* — a 200-line function usually braids several concerns — but they're proxies, and when they conflict with the entanglement test, the entanglement test wins.
 
-**Before** (TypeScript). Every transformation is written separately for arrays, async iterators, and observables:
+Hickey was also clear that **modularity is not simplicity.** You can split code into many modules, traits, and layers and have every one of them reach into the others. Structure that doesn't separate concerns is just more to read.
 
-```ts
-const labeled1 = bags.filter(b => !b.isFood).map(b => label(b));            // array
-const labeled2 = await collect(asyncFilter(asyncMap(stream, label), p));    // stream
-observable.pipe(filter(b => !b.isFood), map(label)).subscribe(...);         // rx
+### What complects what
+
+This is Hickey's table from *Simple Made Easy*, with the mainstream construct on the left, what it braids together in the middle, and the simpler replacement on the right. Read a diff against it.
+
+| Construct | What it complects | Simpler alternative |
+|---|---|---|
+| Mutable state | everything that touches it, across time | immutable values; state only at the edges, in one named place |
+| Objects with mutable fields | identity + value + state + time | plain data (structs/records/maps) + functions that take and return them |
+| Methods | a function + the state it reads + the namespace it lives in | free functions over data; keep behavior off the data type unless it's genuinely polymorphic |
+| Syntax / DSL | meaning + order | data: a struct, a map, a table, an enum the code interprets |
+| Inheritance, `switch` on type, exhaustive `match` on tag | the *who* with the *what* | polymorphism à la carte: an interface/trait defined for the one operation you need, or a lookup table |
+| Variables reassigned over time | value + time | a new binding for the new value; or a managed reference if it truly must be shared |
+| Imperative loops, hand-rolled folds with accumulators | *what* you're computing with *how* it's traversed | `map`/`filter`/iterator chains; set operations; a pure function over the whole collection |
+| Actors, callbacks, handlers with logic inside | *what* is done with *who* does it and *when* | queues/channels carrying data; handlers that only turn the event into a value and hand it on |
+| ORM / smart model objects | schema + persistence + validation + serialization + behavior | declarative queries returning plain data |
+| Conditionals scattered through the code | *why* (the policy) with the rest of the program | rules as data: a table, a map, a list of predicates |
+| Inconsistency (three ways of doing the same thing) | the reader's attention | one way |
+
+Two rows deserve expansion because they come up in nearly every review.
+
+**Order.** Hickey's "order complects" sounds abstract; in Rust or Go it is concrete. A function with five positional parameters of which three are `bool`. A tuple `(String, u32, bool)` where position carries meaning. A struct whose methods must be called in a particular sequence (`set_config` before `start`, or `start` panics). A list where index 0 means one thing and index 1 another. In each case the reader must know something that isn't written down, and adding or reordering anything breaks callers silently. The fix is always the same: **name things and let data flow enforce sequence.** Positional parameters beyond two or three become a params struct with named fields (or keyword args). Tuples with semantic positions become structs. A "call A before B" protocol becomes "B takes A's result as an argument" — then the compiler enforces what a comment used to. Required values go in the constructor; only optional ones go in a builder.
+
+**State.** Pure, idempotent functions over values are the default, in every language. A function that takes data and returns data can be tested without mocks, run in parallel, cached, composed, and understood from its signature. Hold that line hard. But real programs model processes — a server, a connection pool, a cursor, a cache — so some state is genuinely required. Do not hide it in a global, a package-level `var`, a `lazy_static`, a `thread_local`, or a singleton; do not smear it through the call graph so that every function reads or writes a little. Put it in one explicit, named place at the boundary of the system and pass it in (Example 3). Compute the decision as a pure function; perform the effect in a thin outer layer (Example 4). The shape to aim for: a core that is values in, values out, and an edge that does IO and nothing else. Halloway's version: a fast feedback loop on imperative code gives you faster spaghetti; on functional code it gives you faster bricks.
+
+### Abstractions: keep, add, or inline?
+
+The synthesis says design is pulling things apart. The skill using this document says inline single-use helpers. Both are right; the discriminator is whether the separation *reduces entanglement* or merely *adds structure*.
+
+Keep (or add) a separation when it lets you answer "I don't know, and I don't want to know" about the other side. Hickey's recipe for a good abstraction is to ask *who, what, when, where, why, how* and make each its own small interface: the **what** is a tiny set of operations with no reference to how they're implemented; the **who** is supplied from outside, late; the **how** lives behind the interface and can change alone. If a helper, trait, or module has this shape — a small surface, callers that don't care what's behind it — it's earning its place.
+
+Inline when the abstraction is a layer without a boundary: a trait with one implementation and no second one in sight, a "strategy" that is only ever one strategy, a `Pipeline` type holding exactly two fixed steps, a factory that constructs one thing, a config struct with ten fields of which nine are always the default. These add a concept the reader must load and return nothing. Two lines from *Design, Composition and Performance* apply: **a solution larger than the problem is two problems**, and **design is making decisions — making everything configurable is not design, it's declining to decide.** Build the abstraction when the second case arrives, not before.
+
+On repetition: dedupe when the repeats are the *same concern*, not merely the same shape. Two functions that look alike but serve unrelated workflows, merged into one with a `kind` flag and a `switch` inside, are now coupled: change one path and you must retest the other. That's complecting disguised as DRY (Example 7).
+
+### Data, not classes
+
+Encapsulation is for implementation details. Information has no implementation, so it has nothing to encapsulate. A `User` that's a struct of named fields can be printed, compared, serialized, diffed, built in a test with a literal, and passed across any boundary. A `User` class with private fields, a constructor that validates, getters, and a `save()` method has tied the information to one representation and one set of behaviors, and every consumer that wants to do something new with it must go through that class. Hickey: defining a new type for every shape of information is like inventing a new language to write each short story. His question about Java's `HttpServletRequest`: "how many maps is that?" One. With a hundred functions on it instead of a hundred methods. Prefer plain data, with functions beside it. Reserve types for things that genuinely need invariants enforced at construction (a non-empty string, a validated email, a unit of measure) — and even then, the type should be small and transparent, not a god object.
+
+### Construct versus artifact
+
+You are reviewing the artifact, not the experience of typing it. Hickey's warning is that programmers judge constructs by how they feel to write — concise, clever, familiar — when the only thing that matters is the program that results: can it be understood, changed, and trusted. Ask what a reader with none of the author's context sees. Not a junior per se — Hickey's third sense of "easy" is *near our capabilities*, and nobody's capabilities are large: roughly seven things in working memory. We can't get smarter, so the code has to come to us. If understanding one function requires holding four others in mind, that is the defect, however elegant each one is alone.
+
+---
+
+## Section 3.7: Worked Examples
+
+Short before/after sketches that show the principles applied to a diff. None are Clojure; most are Rust or Go, because that's where this skill is mostly used. Example 2 is SQL because PLOP lives in schemas.
+
+### Example 1 — Abstraction that's larger than the problem (Rust)
+
+**Before.** A "pipeline" abstraction built for two steps that never change:
+
+```rust
+trait Step {
+    fn run(&self, input: Order) -> Result<Order, Error>;
+}
+struct Validate;
+struct Normalize;
+impl Step for Validate {
+    fn run(&self, o: Order) -> Result<Order, Error> { validate(o) }
+}
+impl Step for Normalize {
+    fn run(&self, o: Order) -> Result<Order, Error> { Ok(normalize(o)) }
+}
+struct Pipeline { steps: Vec<Box<dyn Step>> }
+impl Pipeline {
+    fn new() -> Self { Self { steps: Vec::new() } }
+    fn with(mut self, s: impl Step + 'static) -> Self { self.steps.push(Box::new(s)); self }
+    fn run(&self, mut o: Order) -> Result<Order, Error> {
+        for s in &self.steps { o = s.run(o)?; }
+        Ok(o)
+    }
+}
+
+// the only call site in the codebase:
+let order = Pipeline::new().with(Validate).with(Normalize).run(order)?;
 ```
 
-Three implementations, three bugs to keep in sync, intermediate arrays allocated by `filter().map()`.
+**After.**
 
-**After.** Define the transformation once, against a generic "step" function. Each context supplies its own step:
-
-```ts
-type Step<Acc, In> = (acc: Acc, x: In) => Acc;
-type Transducer<In, Out> = <Acc>(step: Step<Acc, Out>) => Step<Acc, In>;
-
-const filtering = <T>(pred: (x: T) => boolean): Transducer<T, T> =>
-  step => (acc, x) => pred(x) ? step(acc, x) : acc;
-
-const mapping = <In, Out>(f: (x: In) => Out): Transducer<In, Out> =>
-  step => (acc, x) => step(acc, f(x));
-
-const processBags = compose(filtering(b => !b.isFood), mapping(label));
-// usable against arrays, async iterators, observables — each context plugs in its own step
+```rust
+let order = normalize(validate(order)?);
 ```
 
-The transformation no longer knows what it's transforming over. Same recipe, any container.
+A trait, two unit structs, a heap-allocated vector of trait objects, and a builder — all to express two function calls whose order is fixed. The reader must load the concept of `Step` and `Pipeline` and then discover they do nothing. The trait also complects *what* (validate, normalize) with *how* it's sequenced (position in a `Vec`). If steps ever become data chosen at runtime, add `Pipeline` then; it'll be obvious what it needs to be.
 
 ### Example 2 — PLOP → Accretion (order status)
 
@@ -341,6 +401,178 @@ func (s *UserService) GetUser(id string) (*User, error) { /* uses s.db and s.cac
 ```
 
 Now tests inject a fake `Cache` directly. Two `UserService` instances with different DBs can coexist. Initialization order is encoded in the type signature — you literally cannot construct a `UserService` without first having a `*sql.DB`.
+
+### Example 4 — Decision tangled with IO (Go)
+
+**Before.** Reading, deciding, and acting are one loop. To test the decision you need a database and an HTTP server:
+
+```go
+func ReconcileInvoices(ctx context.Context, db *sql.DB, client *http.Client) error {
+    rows, err := db.QueryContext(ctx, `SELECT id, amount, paid, days_overdue FROM invoices WHERE due < now()`)
+    if err != nil { return err }
+    defer rows.Close()
+    for rows.Next() {
+        var inv Invoice
+        if err := rows.Scan(&inv.ID, &inv.Amount, &inv.Paid, &inv.DaysOverdue); err != nil { return err }
+        if inv.Paid || inv.Amount <= 0 { continue }
+        if inv.DaysOverdue > 30 || inv.Amount > 1000 {
+            if err := escalate(ctx, client, inv); err != nil { return err }
+        } else {
+            if err := remind(ctx, client, inv); err != nil { return err }
+        }
+        if _, err := db.ExecContext(ctx, `UPDATE invoices SET reminded_at = now() WHERE id = $1`, inv.ID); err != nil { return err }
+    }
+    return rows.Err()
+}
+```
+
+**After.** The decision is a pure function over values. IO is a thin shell around it:
+
+```go
+type ActionKind int
+const (
+    Remind ActionKind = iota
+    Escalate
+)
+type Action struct {
+    Kind    ActionKind
+    Invoice Invoice
+}
+
+// Pure. Table-testable with literals, no mocks.
+func PlanReminders(invoices []Invoice) []Action {
+    var out []Action
+    for _, inv := range invoices {
+        if inv.Paid || inv.Amount <= 0 { continue }
+        kind := Remind
+        if inv.DaysOverdue > 30 || inv.Amount > 1000 { kind = Escalate }
+        out = append(out, Action{kind, inv})
+    }
+    return out
+}
+
+func ReconcileInvoices(ctx context.Context, db *sql.DB, client *http.Client) error {
+    invoices, err := loadOverdue(ctx, db)
+    if err != nil { return err }
+    for _, a := range PlanReminders(invoices) {
+        if err := perform(ctx, db, client, a); err != nil { return err }
+    }
+    return nil
+}
+```
+
+The policy — which invoices, which action — is now data in, data out. It can be unit-tested with a slice literal, reviewed in isolation, and changed without touching SQL or HTTP. `loadOverdue` and `perform` do IO and nothing else. Note the "before" wasn't *long*; it was braided.
+
+### Example 5 — Order that the reader must know (Rust)
+
+**Before.** Positional booleans, and a type that must be driven in the right sequence:
+
+```rust
+fn create_user(name: &str, email: &str, admin: bool, verified: bool, notify: bool) -> User { /* ... */ }
+create_user("ana", "ana@example.com", false, true, false);
+
+let mut srv = Server::new();
+srv.set_config(cfg);   // must be called before start(), or start() panics
+srv.set_store(store);  // ditto
+srv.start();
+```
+
+**After.** Names instead of positions; required inputs in the constructor so a half-configured server can't exist:
+
+```rust
+struct NewUser<'a> {
+    name: &'a str,
+    email: &'a str,
+    admin: bool,
+    verified: bool,
+    notify: bool,
+}
+create_user(NewUser { name: "ana", email: "ana@example.com", admin: false, verified: true, notify: false });
+
+let srv = Server::new(cfg, store);
+srv.start();
+```
+
+In the "before", `false, true, false` means nothing at the call site, and the `set_*`-then-`start` protocol is a rule that lives only in a comment (or a panic). In the "after", the compiler enforces both. Adding a field to `NewUser` with a default breaks no caller that uses `..Default::default()`; adding a sixth positional `bool` breaks every one. Builders are fine for *optional* configuration; required values belong in `new`.
+
+### Example 6 — Policy braided into control flow (Go)
+
+**Before.** The rules are spread across branches. Adding a country means adding a branch and reading all the others to see where it fits:
+
+```go
+func ShippingCost(country string, weightKg float64) (float64, error) {
+    if country == "US" {
+        if weightKg < 1 { return 5, nil }
+        return 5 + 2*weightKg, nil
+    }
+    if country == "CA" {
+        if weightKg < 1 { return 7, nil }
+        return 7 + 3*weightKg, nil
+    }
+    if country == "GB" {
+        if weightKg < 1 { return 6, nil }
+        return 6 + 2.5*weightKg, nil
+    }
+    return 0, fmt.Errorf("unsupported country %q", country)
+}
+```
+
+**After.** The policy is data; the code interprets it once:
+
+```go
+type rate struct{ base, perKg float64 }
+
+var rates = map[string]rate{
+    "US": {5, 2},
+    "CA": {7, 3},
+    "GB": {6, 2.5},
+}
+
+func ShippingCost(country string, weightKg float64) (float64, error) {
+    r, ok := rates[country]
+    if !ok { return 0, fmt.Errorf("unsupported country %q", country) }
+    if weightKg < 1 { return r.base, nil }
+    return r.base + r.perKg*weightKg, nil
+}
+```
+
+The *why* (what each country costs) was complected with the *how* (branching). Now the rates are a table you can read at a glance, load from config later, and test as a value. Adding a country is a row. The computation appears once instead of three times, so a change to the formula can't drift between branches.
+
+### Example 7 — A "simplification" that isn't (Go)
+
+**Before.** Two functions that look alike:
+
+```go
+func SendWelcome(ctx context.Context, m Mailer, u User) error {
+    body := renderWelcome(u)
+    return m.Send(ctx, u.Email, "Welcome!", body)
+}
+
+func SendPasswordReset(ctx context.Context, m Mailer, u User, token string) error {
+    link := resetLink(u.ID, token)
+    body := renderReset(u, link)
+    return m.Send(ctx, u.Email, "Reset your password", body)
+}
+```
+
+**After (wrong).** Fewer functions, fewer lines, "DRY":
+
+```go
+func SendEmail(ctx context.Context, m Mailer, u User, kind string, token string) error {
+    var subject, body string
+    switch kind {
+    case "welcome":
+        subject, body = "Welcome!", renderWelcome(u)
+    case "reset":
+        subject, body = "Reset your password", renderReset(u, resetLink(u.ID, token))
+    default:
+        return fmt.Errorf("unknown email kind %q", kind)
+    }
+    return m.Send(ctx, u.Email, subject, body)
+}
+```
+
+This is the trap from the top of Section 3.6. The two originals shared a *shape*, not a *concern*: onboarding and account recovery change for different reasons, on different schedules, owned by different people. The merged version has a stringly-typed `kind`, a `token` parameter that is meaningless for one of the two paths, a `switch` that will grow a case per email, and a single function that every email-related change must now flow through and retest. Line count went down; entanglement went up. Leave the two functions alone. If a third email arrives with the same `m.Send(ctx, u.Email, subject, body)` tail, that tail — and only that tail — is the shared concern worth naming.
 
 ---
 

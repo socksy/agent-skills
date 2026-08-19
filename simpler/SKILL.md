@@ -27,6 +27,6 @@ Some things you might want to consider:
 - prefer events and immutability over mutability
 - think about how the code would be read by a junior programmer — make it easy to follow for them. Do not rely on comments
 
-Also read `PHILOSOPHY_SYNTHESIS.md` in this skill's directory for the deeper philosophy this rests on.
+Read `PHILOSOPHY_SYNTHESIS.md` in this skill's directory in full before reviewing — not selected sections. It is the definition of "simple" this skill uses, and it is not the folk meaning (fewer lines, fewer files, DRYer, cleverer). Section 3.6 ("Complecting at the Code Level") is the review checklist and Section 3.7 has before/after examples in Rust and Go, including one simplification that is wrong; hold your edits to that standard.
 
 Given those features, please review the uncommitted changes with multiple subagents, then edit only those changes such that things are as simple as possible (do not touch comments or code not in scope, even in the same file).
