@@ -13,6 +13,7 @@ Add a single skill with `--skill <name>`, or `-g` to install globally (user-leve
 ## Skills
 
 - **simpler** — review uncommitted code and edit it to be as simple as possible, in the Rich Hickey / Clojure sense of "simple" (few entangled concerns), not "easy". Ships with a philosophy reference distilled from ~40 talks.
+- **simpler-review** — review a branch or PR for simplicity without editing it, listing what is already simple and what could be simpler, written so you can forward it to the author.
 - **api-ok** — review a change to a public interface, schema, or API and classify each modification as accretion, relaxation, fixation, or breakage, flagging breaking changes with a non-breaking alternative.
 - **unplop** — scan code and schemas for PLOP (place-oriented programming) where new information overwrites old and destroys history, and propose an append/accretion model.
 - **grok** — deeply understand something in the codebase (a change, module, or flow), walking it as a story, grilling for understanding, then judging it against the design philosophy.
