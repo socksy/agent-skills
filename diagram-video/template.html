@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<title>Diagram video</title>
+<style>
+html,body{margin:0;background:#fff}
+svg{display:block;font-family:Inter,Helvetica,Arial,sans-serif}
+.lbl{font-size:15px;fill:#14161a;paint-order:stroke;stroke:#fff;stroke-width:7px;stroke-linejoin:round}
+.hdr{font-size:15px;font-weight:600}
+.sub{font-size:12px;fill:#6b7280}
+.cap{font-size:26px;font-weight:700;fill:#14161a}
+.ctr{font-size:15px;font-weight:700;fill:#374151}
+.div{font-size:14px;font-weight:600;fill:#4b5563;paint-order:stroke;stroke:#f8fafc;stroke-width:6px}
+</style></head><body>
+<svg id="s" xmlns="http://www.w3.org/2000/svg"></svg>
+<script>
+// The story. Edit this object; the renderer below reads it and nothing else.
+// Times are seconds. Coordinates are in the SVG's own units (size below).
+const STORY = {
+  size: [1600, 920],
+  duration: 35,
+  // One caption per scene. The first one is shown before the story starts.
+  scenes: [
+    [0, 'Who does what for a preview link'],
+    [3.0, '1. The first request for a preview arrives'],
+    [6.4, '2. The auth service maps the hostname to a site and checks the caller'],
+    [9.0, '3. No route is cached, so the router asks the scheduler for an instance'],
+    [12.0, '4. No instance is running, so the scheduler starts one'],
+    [15.2, '5. The router waits 500 ms and asks again'],
+    [18.4, '6. The router checks that the instance is healthy, then forwards the request'],
+    [25.0, '7. The next request skips the scheduler, but the auth service still checks the caller'],
+  ],
+  // color: blue, green, orange, pink, gray or white. round: pill shape for people and apps.
+  // dimUntil: the box is dashed and faded until this time, with sub[0] under it, then sub[1].
+  nodes: {
+    U: {label: 'User', color: 'white', x: 100, y: 200, w: 150, round: true},
+    EP: {label: 'Edge proxy', color: 'gray', x: 290, y: 200, w: 140},
+    RT: {label: 'Router', color: 'green', x: 480, y: 200, w: 150},
+    AU: {label: 'Auth service', color: 'pink', x: 720, y: 200, w: 160},
+    SC: {label: 'Scheduler', color: 'blue', x: 960, y: 200, w: 170},
+    WK: {label: 'Worker', color: 'orange', x: 1300, y: 200, w: 170},
+    APP: {label: 'Preview app', color: 'white', x: 1495, y: 200, w: 140, round: true, dimUntil: 14.2, sub: ['not running', 'running']},
+    Q: {label: 'Job queue', color: 'green', x: 1300, y: 400, w: 160},
+  },
+  // The one container that unfolds into a sequence diagram. Its lanes keep their boxes in place.
+  container: {
+    label: 'Routing', x: 390, y: 130, w: 700, h0: 150, h1: 720,
+    lanes: ['RT', 'AU', 'SC'], unfoldAt: 5.0, rowsTop: 300,
+    hideEdges: ['RTAU', 'RTSC'], // component edges that the lanes replace
+  },
+  // Component edges. Give {from, to} for a straight edge, add arc for a curve under the row,
+  // or give d for any other route. lx, ly place the label; it defaults to the middle.
+  edges: [
+    {id: 'UEP', from: 'U', to: 'EP', label: 'HTTPS', ly: 166},
+    {id: 'EPRT', from: 'EP', to: 'RT', label: 'HTTP/2', ly: 166},
+    {id: 'RTAU', from: 'RT', to: 'AU', label: 'hostname → site', ly: 166},
+    {id: 'RTSC', from: 'RT', to: 'SC', arc: 80, label: 'site → instance'},
+    {id: 'SCQ', d: 'M1047,200 H1150 V400 H1218', label: 'enqueue', lx: 1160, ly: 300, anchor: 'start'},
+    {id: 'QWK', from: 'Q', to: 'WK', label: 'starts the instance', lx: 1312, ly: 300, anchor: 'start'},
+    {id: 'WKAPP', from: 'WK', to: 'APP', label: 'HTTP', ly: 166},
+    {id: 'RTWK', d: 'M480,174 V100 H1300 V172', label: 'HTTP to the instance', lx: 890, ly: 92},
+  ],
+  // Sequence rows inside the container, in order.
+  // ['m', t, from, to, label] call   ['r', t, from, to, label] reply
+  // ['n', t, lane, text] note         ['d', t, text] divider between requests
+  rows: [
+    ['m', 6.8, 'RT', 'AU', 'Authorize(hostname, caller token)'],
+    ['r', 7.8, 'AU', 'RT', 'Site, team, user'],
+    ['n', 9.0, 'RT', 'No route cached for (team, site)'],
+    ['m', 10.0, 'RT', 'SC', 'FindInstance(site)'],
+    ['r', 11.0, 'SC', 'RT', 'Instance I, no address yet'],
+    ['n', 15.4, 'RT', 'Wait 500 ms'],
+    ['m', 16.2, 'RT', 'SC', 'FindInstance(site)'],
+    ['r', 17.2, 'SC', 'RT', 'Instance I, address'],
+    ['n', 20.8, 'RT', 'Instance is healthy: cache the route for 30 s'],
+    ['d', 25.0, 'Next request, within 30 s'],
+    ['m', 26.6, 'RT', 'AU', 'Authorize(hostname, caller token)'],
+    ['r', 27.6, 'AU', 'RT', 'Site, team, user'],
+    ['n', 28.8, 'RT', 'Route cached: no scheduler call'],
+  ],
+  // Things that travel on component edges: [edge id, start, end, label shown meanwhile]
+  travel: [
+    ['UEP', 3.0, 3.9], ['EPRT', 3.8, 4.7],
+    ['SCQ', 12.2, 13.3], ['QWK', 13.3, 14.4],
+    ['RTWK', 18.6, 19.8, 'health check'], ['WKAPP', 19.7, 20.6],
+    ['RTWK', 22.0, 23.2, 'request'], ['WKAPP', 23.1, 24.0],
+    ['UEP', 25.2, 26.0], ['EPRT', 25.9, 26.6],
+    ['RTWK', 30.0, 31.2, 'request'], ['WKAPP', 31.1, 32.0],
+  ],
+};
+
+{
+const NS = 'http://www.w3.org/2000/svg';
+const s = document.getElementById('s');
+const [W, H] = STORY.size;
+s.setAttribute('viewBox', `0 0 ${W} ${H}`);
+s.style.width = W + 'px'; s.style.height = H + 'px';
+window.SIZE = STORY.size; window.DURATION = STORY.duration;
+
+const mk = (tag, attrs, parent = s) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent.append(e); return e; };
+const txt = (x, y, str, cls, parent = s, anchor = 'middle') => { const e = mk('text', {x, y, class: cls, 'text-anchor': anchor}, parent); e.textContent = str; return e; };
+const clamp = v => Math.max(0, Math.min(1, v));
+const ease = v => v < .5 ? 2 * v * v : 1 - (-2 * v + 2) ** 2 / 2;
+const win = (t, a, b, f = 0.2) => Math.min(clamp((t - a) / f), 1 - clamp((t - b) / f));
+const ACC = '#0a5cff', INK = '#14161a', EDGE = '#6b7280', BH = 48;
+const COLORS = {
+  blue: ['#dbeafe', '#2563eb', '#1e3a8a'], green: ['#dcfce7', '#16a34a', '#14532d'],
+  orange: ['#ffedd5', '#ea580c', '#7c2d12'], pink: ['#fde2f1', '#db2777', '#831843'],
+  gray: ['#e5e7eb', '#4b5563', '#111827'], white: ['#ffffff', '#6b7280', '#111827'],
+};
+const N = STORY.nodes, CT = STORY.container;
+
+const ctr = mk('rect', {x: CT.x, y: CT.y, width: CT.w, height: CT.h0, rx: 12, fill: '#f8fafc', stroke: '#cbd5e1', 'stroke-width': 1.5});
+txt(CT.x + CT.w - 16, CT.y + 26, CT.label, 'ctr', s, 'end');
+const gEdges = mk('g', {}), gLife = mk('g', {}), gSeq = mk('g', {}), gBoxes = mk('g', {}), gDots = mk('g', {});
+const cap = txt(40, 64, '', 'cap', s, 'start');
+
+for (const n of Object.values(N)) {
+  n.g = mk('g', {transform: `translate(${n.x},${n.y})`}, gBoxes);
+  const [f, st, ink] = COLORS[n.color];
+  n.rect = mk('rect', {x: -n.w / 2, y: -BH / 2, width: n.w, height: BH, rx: n.round ? 24 : 8, fill: f, stroke: st, 'stroke-width': 2}, n.g);
+  txt(0, 5, n.label, 'hdr', n.g).setAttribute('fill', ink);
+  if (n.sub) n.subText = txt(0, 40, '', 'sub', n.g);
+}
+
+// Point on a box's border, along the line to (tx, ty).
+const border = (n, tx, ty) => {
+  const vx = tx - n.x, vy = ty - n.y, k = Math.min(Math.abs((n.w / 2 + 6) / (vx || 1e-9)), Math.abs((BH / 2 + 6) / (vy || 1e-9)));
+  return [n.x + vx * k, n.y + vy * k];
+};
+const E = {};
+for (const e of STORY.edges) {
+  let d = e.d;
+  if (!d && e.arc) {
+    const A = N[e.from], B = N[e.to], y0 = A.y + BH / 2 + 2;
+    d = `M${A.x},${y0} C${A.x},${y0 + e.arc} ${B.x},${y0 + e.arc} ${B.x},${B.y + BH / 2 + 4}`;
+  } else if (!d) {
+    const A = N[e.from], B = N[e.to], [x1, y1] = border(A, B.x, B.y), [x2, y2] = border(B, A.x, A.y);
+    d = `M${x1},${y1} L${x2},${y2}`;
+  }
+  const g = mk('g', {}, gEdges);
+  const p = mk('path', {d, fill: 'none', stroke: EDGE, 'stroke-width': 2}, g);
+  const len = p.getTotalLength(), end = p.getPointAtLength(len), pre = p.getPointAtLength(len - 3), mid = p.getPointAtLength(len / 2);
+  const h = mk('polygon', {points: '0,0 -11,-5 -11,5', fill: EDGE, transform: `translate(${end.x},${end.y}) rotate(${Math.atan2(end.y - pre.y, end.x - pre.x) * 180 / Math.PI})`}, g);
+  const l = txt(e.lx ?? mid.x, e.ly ?? mid.y - 8, e.label || '', 'lbl', g, e.anchor || 'middle');
+  E[e.id] = {g, p, h, l, len, label: e.label || '', dot: mk('circle', {r: 7, fill: ACC, opacity: 0}, gDots)};
+}
+
+const laneTop = id => N[id].y + BH / 2;
+const lifelines = CT.lanes.map(id => mk('line', {x1: N[id].x, x2: N[id].x, y1: laneTop(id), y2: laneTop(id), stroke: '#94a3b8', 'stroke-width': 2, 'stroke-dasharray': '6 5'}, gLife));
+const LIFE_END = CT.y + CT.h1 - 16;
+
+let y = CT.rowsTop;
+const seq = STORY.rows.map(([k, t0, a, b, label]) => {
+  const st = {k, t0, g: mk('g', {opacity: 0}, gSeq)};
+  if (k === 'd') {
+    y += 10;
+    mk('line', {x1: CT.x + 12, x2: CT.x + CT.w - 12, y1: y, y2: y, stroke: '#94a3b8', 'stroke-width': 1.5, 'stroke-dasharray': '4 4'}, st.g);
+    txt(CT.x + CT.w / 2, y + 5, a, 'div', st.g);
+    y += 36;
+  } else if (k === 'n') {
+    const w = b.length * 7.6 + 28, nx = Math.max(CT.x + 10, N[a].x - 60);
+    st.rect = mk('rect', {x: nx, y: y - 22, width: w, height: 32, rx: 6, fill: '#fef9c3', stroke: '#ca8a04', 'stroke-width': 1.5}, st.g);
+    st.text = txt(nx + 14, y - 1, b, 'lbl', st.g, 'start'); st.text.setAttribute('style', 'stroke:none');
+    y += 44;
+  } else {
+    const xa = N[a].x, xb = N[b].x, dir = Math.sign(xb - xa);
+    st.x1 = xa; st.x2 = xb - dir * 2;
+    st.line = mk('line', {x1: xa, y1: y, x2: xa, y2: y, 'stroke-width': 2, 'stroke-dasharray': k === 'r' ? '6 5' : 'none'}, st.g);
+    st.head = mk('polygon', {points: '0,0 -11,-5 -11,5', transform: `translate(${st.x2},${y}) rotate(${dir > 0 ? 0 : 180})`}, st.g);
+    st.text = txt((xa + xb) / 2, y - 8, label, 'lbl', st.g);
+    y += 40;
+  }
+  return st;
+});
+if (y > CT.y + CT.h1) console.warn(`rows end at y=${y}, below the container (raise container.h1 or size)`);
+
+const scenes = STORY.scenes;
+const bars = scenes.slice(1).map((_, i, a) => {
+  const w = (W - 80 - (a.length - 1) * 8) / a.length, x = 40 + i * (w + 8);
+  mk('rect', {x, y: H - 30, width: w, height: 6, rx: 3, fill: '#e5e7eb'});
+  return {r: mk('rect', {x, y: H - 30, width: 0, height: 6, rx: 3, fill: ACC}), w};
+});
+
+window.render = t => {
+  s.setAttribute('opacity', clamp(t / 0.5));
+  const u = ease(clamp((t - CT.unfoldAt) / 1.2));
+  ctr.setAttribute('height', CT.h0 + (CT.h1 - CT.h0) * u);
+  for (const id of CT.hideEdges) E[id].g.setAttribute('opacity', 1 - clamp((t - CT.unfoldAt + 0.2) / 0.5));
+  CT.lanes.forEach((id, i) => lifelines[i].setAttribute('y2', laneTop(id) + (LIFE_END - laneTop(id)) * ease(clamp((t - CT.unfoldAt - 0.6) / 1.0))));
+
+  for (const n of Object.values(N)) {
+    if (n.dimUntil == null) continue;
+    const live = clamp((t - n.dimUntil) / 0.5);
+    n.g.setAttribute('opacity', 0.45 + 0.55 * live);
+    n.rect.setAttribute('stroke-dasharray', live < 1 ? '5 4' : 'none');
+    if (n.subText) n.subText.textContent = n.sub[live < 0.5 ? 0 : 1];
+  }
+
+  for (const e of Object.values(E)) {
+    e.p.setAttribute('stroke', EDGE); e.p.setAttribute('stroke-width', 2); e.h.setAttribute('fill', EDGE);
+    e.l.textContent = e.label; e.l.setAttribute('fill', INK); e.l.setAttribute('font-weight', 400); e.dot.setAttribute('opacity', 0);
+  }
+  for (const [id, a, b, label] of STORY.travel) {
+    const e = E[id], on = win(t, a, b);
+    if (on <= 0) continue;
+    e.p.setAttribute('stroke', ACC); e.p.setAttribute('stroke-width', 3); e.h.setAttribute('fill', ACC);
+    if (label) e.l.textContent = label;
+    e.l.setAttribute('fill', ACC); e.l.setAttribute('font-weight', 700);
+    const pt = e.p.getPointAtLength(e.len * ease(clamp((t - a) / (b - a - 0.15))));
+    e.dot.setAttribute('cx', pt.x); e.dot.setAttribute('cy', pt.y); e.dot.setAttribute('opacity', on);
+  }
+
+  for (const st of seq) {
+    const prog = ease(clamp((t - st.t0) / 0.45)), call = st.k === 'm' || st.k === 'r';
+    st.g.setAttribute('opacity', call ? (t >= st.t0 ? 1 : 0) : prog);
+    const cur = t >= st.t0 && t < st.t0 + 1.0, col = cur ? ACC : INK;
+    if (st.k === 'n') { st.rect.setAttribute('stroke', cur ? ACC : '#ca8a04'); st.text.setAttribute('fill', col); }
+    if (call) {
+      st.line.setAttribute('x2', st.x1 + (st.x2 - st.x1) * prog);
+      st.line.setAttribute('stroke', col); st.line.setAttribute('stroke-width', cur ? 3 : 2);
+      st.head.setAttribute('fill', col); st.head.setAttribute('opacity', prog > 0.97 ? 1 : 0);
+      st.text.setAttribute('fill', col); st.text.setAttribute('opacity', clamp((prog - 0.3) / 0.5));
+      st.text.setAttribute('font-weight', cur ? 700 : 400);
+    }
+  }
+
+  let i = 0;
+  while (i + 1 < scenes.length && t >= scenes[i + 1][0]) i++;
+  cap.textContent = scenes[i][1];
+  cap.setAttribute('opacity', i === 0 ? 1 : clamp((t - scenes[i][0]) / 0.4));
+  bars.forEach((b, k) => {
+    const a = scenes[k + 1][0], z = k + 2 < scenes.length ? scenes[k + 2][0] : STORY.duration - 2;
+    b.r.setAttribute('width', b.w * clamp((t - a) / (z - a)));
+  });
+};
+render(Number(new URLSearchParams(location.search).get('t') || 0));
+}
+</script></body></html>

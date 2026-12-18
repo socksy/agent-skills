@@ -18,6 +18,7 @@ Add a single skill with `--skill <name>`, or `-g` to install globally (user-leve
 - **unplop** — scan code and schemas for PLOP (place-oriented programming) where new information overwrites old and destroys history, and propose an append/accretion model.
 - **grok** — deeply understand something in the codebase (a change, module, or flow), walking it as a story, grilling for understanding, then judging it against the design philosophy.
 - **rebase** — resolve all conflicts in an in-progress git rebase and continue it to completion.
+- **diagram-video** — make a short MP4 that explains a request flow: a component diagram stays on screen, one container unfolds in place into a sequence diagram, with numbered captions. Needs Chrome, ffmpeg and `puppeteer-core`.
 
 ## License
 
